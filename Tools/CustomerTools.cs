@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Crm.Models;
 using Crm.Services;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Crm.Tools;
@@ -90,15 +91,51 @@ public static class CustomerTools
         return customerService.Update(customer);
     }
 
-    [McpServerTool, Description("Delete a customer and all its activities. Cannot be undone. Returns false if the customer does not exist.")]
-    public static bool DeleteCustomer(
+    // Asks the user to confirm in the client before anything is deleted.
+    // The AI cannot answer the question; only the user can.
+    [McpServerTool, Description("Delete a customer and all its activities. The user is asked to confirm in the client before anything is deleted.")]
+    public static string DeleteCustomer(
+        McpServer server,
+        RequestContext<CallToolRequestParams> context,
         ICustomerService customerService,
         IActivityService activityService,
         [Description("Customer id")] int id)
     {
-        if (!customerService.Delete(id)) return false;
+        var customer = customerService.GetById(id);
+        if (customer == null)
+            return $"Customer {id} does not exist. Nothing was deleted.";
 
-        activityService.DeleteByCustomer(id);
-        return true;
+        int activityCount = activityService.GetByCustomer(id).Count;
+        string state = $"delete-customer-{id}";
+
+        // Second round: the client calls again with the user's answer
+        var responses = context.Params!.InputResponses;
+        if (context.Params.RequestState == state && responses != null
+            && responses.TryGetValue("confirm", out var response))
+        {
+            var answer = response.Deserialize(InputResponse.ElicitResultJsonTypeInfo);
+            if (answer?.Action != "accept")
+                return $"The user did not confirm. {customer.Name} was not deleted.";
+
+            customerService.Delete(id);
+            activityService.DeleteByCustomer(id);
+            return $"{customer.Name} and {activityCount} activities were deleted.";
+        }
+
+        // Never delete without confirmation
+        if (!server.IsMrtrSupported)
+            return "Deleting requires confirmation from the user, which this client does not support. Nothing was deleted.";
+
+        // First round: ask the client to show the question to the user
+        throw new InputRequiredException(
+            inputRequests: new Dictionary<string, InputRequest>
+            {
+                ["confirm"] = InputRequest.ForElicitation(new ElicitRequestParams
+                {
+                    Message = $"Delete {customer.Name} ({customer.Company}) and {activityCount} activities? This cannot be undone.",
+                    RequestedSchema = new()
+                })
+            },
+            requestState: state);
     }
 }

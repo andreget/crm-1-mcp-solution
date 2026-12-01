@@ -1,10 +1,11 @@
-using System.Net;
-using System.Text.RegularExpressions;
-using System.Text.Json;
 using Crm.Data;
-using Microsoft.EntityFrameworkCore;
 using Crm.Models;
 using Crm.Services;
+using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol.AspNetCore;
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<CrmDbContext>(options => options.UseSqlServer(builder.Configuration.GetConnectionString("Crm")));
@@ -24,7 +25,10 @@ builder.Services.AddScoped<IActivityService, DapperActivityService>();
 //builder.Services.AddSingleton<IActivityService, InMemoryActivityService>();
 
 // MCP server: tools are found by the [McpServerToolType] attribute
-builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
+// Clients using the older protocol get a session, so confirmation also works for them
+builder.Services.AddMcpServer()
+    .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.StatefulForInitializeClients)
+    .WithToolsFromAssembly();
 
 var app = builder.Build();
 
